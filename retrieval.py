@@ -48,6 +48,11 @@ def _terms(question, chapter_sections):
     return section, list(terms)[:24], bool(overview)
 
 
+def overview_question(question):
+    _, terms, overview = _terms(question.lower(), {})
+    return overview and not terms
+
+
 def depends_on_topic(question):
     question = question.lower()
     section, terms, overview = _terms(question, {})

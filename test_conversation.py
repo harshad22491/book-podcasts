@@ -14,6 +14,21 @@ class Conversation(TestCase):
         self.addCleanup(self.index.close)
         self.ai = Mock()
 
+    def test_trailing_and_inline_citations(self):
+        self.ai.ask.return_value = "The library bought shade cloth. [1]"
+        row = ask(self.index, self.ai, "What did the library buy in chapter 2?")
+        self.assertEqual("The library bought shade cloth.", row["answer"])
+        self.ai.ask.return_value = "She planted beans. This is mentioned in extract [1]."
+        row = ask(self.index, self.ai, "What did Mira plant in chapter two?")
+        self.assertEqual("She planted beans.", row["answer"])
+
+    def test_overview_shows_both_sample_passages(self):
+        self.ai.ask.return_value = "Mira saves water in the library garden."
+        row = ask(self.index, self.ai, "What is the main idea of this book?")
+        self.assertIn("garden", row["answer"])
+        self.assertIn("60 litres", row["quote"])
+        self.assertIn("shade cloth", row["quote"])
+
     def test_grounded_answer(self):
         self.ai.ask.return_value = "[1] Mira had 20 litres left."
         row = ask(self.index, self.ai, "How much water was left in chapter one?")

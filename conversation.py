@@ -4,7 +4,7 @@ import re
 from threading import Event
 
 from engine import Magnitude
-from retrieval import depends_on_topic
+from retrieval import depends_on_topic, overview_question
 
 MAX_QUESTION = 360
 UNKNOWN = "I couldn't find that in the book. Try naming a topic or a chapter."
@@ -66,7 +66,13 @@ def ask(index, ai, question, previous=None, chapter=None):
     prompt = context + "Extracts:\n" + notes + "\nLatest question: " + q
     opinion = bool(re.search(r"\b(apply|application|critique|disagree|counterargument|suggest|advice|my own)\b", q, re.I))
     binary = re.match(r"^(?:is|are|do|does|did|was|were|has|have|had|can|could|will|would)\b", q, re.I)
+    overview = overview_question(q)
     task = TASK
+    if overview:
+        task = ("Briefly summarize the actions or ideas in these excerpts in their original order. "
+                "Use only two short sentences. Keep distinct events separate. Make no causal claims, "
+                "comparisons, or assumptions that are not explicitly stated in the text. "
+                "A stated theme is not required. Do not assume the samples cover the entire book.")
     if binary:
         task = ("Find one sentence that directly confirms or contradicts the question. "
                 "Return only the extract number in brackets then copy that sentence exactly, "
@@ -74,15 +80,28 @@ def ask(index, ai, question, previous=None, chapter=None):
     if opinion:
         task = ("Give a brief practical suggestion or critique in response to the question. "
                 "Relate it explicitly to an idea in the extracts. Begin with its extract "
-                "number in square brackets. Do not claim your opinion is in the book. "
+                "number in square brackets. Keep it under 40 words. Do not claim your opinion is in the book. "
                 "If there is no relevant idea, output NONE.")
     answer = ai.ask(task, prompt, 150).strip()
     if answer.upper().startswith("NONE"):
-        return reply(q, UNKNOWN)
-    match = re.fullmatch(r"\[([1-3])\]\s*(.{2,})", answer, re.S)
-    if match and int(match[1]) <= len(hits):
-        hit = hits[int(match[1])-1]
-        words = " ".join(match[2].split())
+        if not overview:
+            return reply(q, UNKNOWN)
+        answer = ""
+    # The model sometimes cites at the end of its answer or within a sentence.
+    refs = {int(x) for x in re.findall(r"\[(\d{1,5})\]", answer)}
+    words = re.sub(r"\s*(?:This is mentioned in extract )?\[\d+\]\.?", "", answer)
+    words = " ".join(words.split())
+    if overview and words:
+        evidence = " ".join(hit[2] for hit in hits)
+        if (set(re.findall(r"\d+", words)) <= set(re.findall(r"\d+", evidence))
+                and set(re.findall(r"[a-z]{4,}", words.lower())) & set(evidence.lower().split())):
+            return reply(q, "Here’s what the selected passages cover. " + words,
+                         "  •  ".join(dict.fromkeys(citation(h) for h in hits)),
+                         "\n\n".join(h[2] for h in hits))
+    if not refs and len(hits) == 1:
+        refs = {1}
+    if not overview and len(words) >= 2 and len(refs) == 1 and 1 <= min(refs) <= len(hits):
+        hit = hits[min(refs)-1]
         if binary and not opinion:
             quote = words.strip('“”"')
             if len(quote) >= 12 and quote in hit[2]:
@@ -94,15 +113,13 @@ def ask(index, ai, question, previous=None, chapter=None):
         # A numeric claim without a matching number is unsafe to read aloud.
         facts = set(re.findall(r"\d+(?:\.\d+)?", hit[2]))
         # Avoid unsupported quantities written out in words as well.
-        extra = set(re.findall(r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand)\b", words.lower()))
+        extra = set(re.findall(r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand)\b", re.sub(r"\b(?:chapter|section) \w+", "", words.lower())))
         overlap = set(re.findall(r"[a-z]{4,}", words.lower())) & set(re.findall(r"[a-z]{4,}", hit[2].lower()))
         if (overlap and all(re.search(rf"\b{x}\b", hit[2].lower()) for x in extra)
                 and all(x in facts for x in re.findall(r"\d+(?:\.\d+)?", words))):
             return reply(q, ("My interpretation: " if opinion else "") + words, citation(hit), hit[2])
     hit = hits[0]
-    excerpt = hit[2][:340]
-    if len(excerpt) < len(hit[2]):
-        excerpt = excerpt.rsplit(" ", 1)[0] + "…"
+    excerpt = hit[2]
     return reply(q, "Here's the closest passage I found. " + excerpt, citation(hit), hit[2])
 
 
