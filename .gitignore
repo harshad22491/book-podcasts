@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+dist/
+build/
+local/
+*.mp3
+*.wav
+*.pdf
+*.epub
+.env
+*.log

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+if test -f .venv/Scripts/python.exe; then
+  .venv/Scripts/python.exe -m unittest discover -q
+else
+  python -m unittest discover -q
+fi
+git diff --cached --check

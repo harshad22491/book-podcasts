@@ -1,0 +1,30 @@
+name: Windows checks and package
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt pyinstaller==6.22.3
+      - run: ./build.ps1
+        shell: powershell
+      - name: Test the extracted ZIP
+        shell: powershell
+        run: |
+          Expand-Archive -Path 'dist/*.zip' -DestinationPath unpacked
+          $exe = Get-ChildItem unpacked -Recurse -Filter 'Book Podcasts*.exe' | Select-Object -First 1
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--smoke-test' -WindowStyle Hidden -PassThru
+          if (!$p.WaitForExit(60000) -or $p.ExitCode -ne 0) { throw 'Extracted copy failed' }
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: Book-Podcasts-Windows
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
