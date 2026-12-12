@@ -19,7 +19,8 @@ jobs:
         run: |
           Expand-Archive -Path 'dist/*.zip' -DestinationPath unpacked
           $exe = Get-ChildItem unpacked -Recurse -Filter 'Book Podcasts*.exe' | Select-Object -First 1
-          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--smoke-test' -WindowStyle Hidden -PassThru
+          $work = New-Item -ItemType Directory -Path clean-run
+          $p = Start-Process -FilePath $exe.FullName -WorkingDirectory $work.FullName -ArgumentList '--smoke-test' -WindowStyle Hidden -PassThru
           if (!$p.WaitForExit(60000) -or $p.ExitCode -ne 0) { throw 'Extracted copy failed' }
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch'

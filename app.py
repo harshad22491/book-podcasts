@@ -9,6 +9,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 from studio import BookError, Paused, build
+from listen import ListeningRoom
 
 VERSION = Path(__file__).with_name("version.txt").read_text().strip()
 MODES = {"Whole book + chapter MP3s": "both", "Whole book MP3": "book",
@@ -26,6 +27,8 @@ class Window:
         self.mail = queue.Queue()
         self.stop = threading.Event()
         self.busy = False
+        self.room = None
+        self.closing = False
         self.library = Path.home() / "Book Podcast Library"
         self.source = self.result = None
         self.events = []
@@ -48,8 +51,8 @@ class Window:
                              activebackground="#bcdace", fg="white" if primary else INK)
 
         label("BOOK PODCASTS     /     LOCAL STUDIO", 0, ("Segoe UI", 9, "bold"), GREEN)
-        label("From page to podcast", 1, ("Georgia", 25), pad=(6, 2))
-        label("Chapter summaries and a conversation with Zira and David.", 2, color=DIM)
+        label("Your book studio", 1, ("Georgia", 25), pad=(6, 2))
+        label("Create episodes, or choose a book and ask David a question.", 2, color=DIM)
         label("01    BOOK", 3, ("Segoe UI", 9, "bold"), GREEN, (21, 5))
         self.pick = button(frame, "Browse…", self.browse)
         self.pick.grid(row=4, column=1, sticky="e")
@@ -70,11 +73,11 @@ class Window:
         footer = tk.Frame(frame, bg=PAPER)
         footer.grid(row=10, column=0, columnspan=2, sticky="ew")
         button(footer, "Open folder", self.folder).pack(side="left")
-        self.play = button(footer, "Play MP3", self.listen)
+        self.play = button(footer, "Listen & ask David", self.listen, True)
         self.play.pack(side="left", padx=8)
-        self.play.configure(state="disabled")
+        self.play.configure(state="normal")
         button(footer, "Export diagnostics", self.export).pack(side="right")
-        label("Magnitude  /  Qwen 3.5 2B     •     English voices     •     v" + VERSION,
+        label("Magnitude  /  Qwen 3.5     •     English voices     •     v" + VERSION,
               11, ("Segoe UI", 9), DIM, (13, 0))
         self.log("Books stay on this PC. Run the same file again to resume.")
         self.root.after(100, self.update)
@@ -93,7 +96,7 @@ class Window:
             self.source = Path(name)
             self.name.set(self.source.name if len(self.source.name)<46 else "…" + self.source.name[-45:])
             self.result = None
-            self.play.configure(state="disabled")
+            self.play.configure(state="normal")
             self.state.set("Ready to start")
 
     def toggle(self):
@@ -137,8 +140,12 @@ class Window:
             event = self.mail.get()
             if event is None:
                 self.busy = False
+                if self.closing:
+                    self.root.destroy()
+                    return
                 self.bar.stop()
                 self.pick.configure(state="normal")
+                self.play.configure(state="normal")
                 self.combo.configure(state="readonly")
                 self.go.configure(text="Create", state="normal")
             elif isinstance(event, tuple):
@@ -156,10 +163,11 @@ class Window:
         os.startfile(self.result if self.result and self.result.exists() else self.library)
 
     def listen(self):
-        try:
-            os.startfile(self.audio)
-        except OSError:
-            messagebox.showerror("Playback", "Open the output folder and choose an MP3 player.")
+        if not self.source:
+            self.browse()
+        if self.source:
+            self.room = ListeningRoom(self.root, self.source, self.library, self.log,
+                                      getattr(self, "audio", None) if self.result else None)
 
     def export(self):
         name = filedialog.asksaveasfilename(initialfile="Book Podcasts diagnostics.txt",
@@ -169,10 +177,17 @@ class Window:
                                   encoding="utf-8")
 
     def close(self):
-        if self.busy:
+        if self.closing:
+            return
+        self.closing = True
+        if self.room and self.room.win.winfo_exists():
+            self.room.close()
+            self.room.win.bind("<Destroy>", lambda e: self.root.after_idle(self.root.destroy)
+                               if e.widget == self.room.win else None, add="+")
+        elif self.busy:
             self.stop.set()
+            self.go.configure(state="disabled")
             self.state.set("Waiting for this step to finish before closing…")
-            self.root.after(450, self.close)
         else:
             self.root.destroy()
 
@@ -184,6 +199,12 @@ def smoke(root, ui):
         for path in make(folder):
             if len(chapters(path)) != 2:
                 raise RuntimeError("Book extraction failed")
+        from retrieval import Index
+        import voice
+        index = Index(chapters(path))
+        if not index.search("shade cloth") or not Path(voice.__file__).with_suffix(".ps1").is_file():
+            raise RuntimeError("Offline search or speech bundle missing")
+        index.close()
         root.update()
         if not ui.go.winfo_exists():
             raise RuntimeError("Desktop startup failed")
@@ -192,11 +213,19 @@ def smoke(root, ui):
 
 if __name__ == "__main__":
     root = tk.Tk()
-    if "--smoke-test" in sys.argv or "--sample-test" in sys.argv:
+    if set(sys.argv) & {"--smoke-test", "--sample-test", "--conversation-test"}:
         root.withdraw()
     ui = Window(root)
     if "--smoke-test" in sys.argv:
         smoke(root, ui)
+    elif "--conversation-test" in sys.argv:
+        from sample import conversation_check
+        try:
+            conversation_check(root, ui, Path(sys.argv[2]).resolve())
+        except Exception:
+            import traceback
+            Path(sys.argv[2]).with_suffix(".failure.txt").write_text(traceback.format_exc(), encoding="utf-8")
+            sys.exit(1)
     elif "--sample-test" in sys.argv:
         from sample import make
         folder = Path(sys.argv[2]).resolve()

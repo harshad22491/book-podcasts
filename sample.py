@@ -48,3 +48,63 @@ def make(folder):
 
 if __name__ == "__main__":
     make("local/examples")
+
+
+def conversation_check(root, ui, folder):
+    """Exercise packaged controls on an original book. No live microphone or speaker."""
+    import time
+    import voice
+    from studio import book_folder
+    from speech import render
+
+    def wait(until, seconds=180):
+        end = time.monotonic() + seconds
+        while not until():
+            if time.monotonic() >= end:
+                raise RuntimeError("Interactive check timed out")
+            root.update()
+            time.sleep(0.025)
+
+    folder.mkdir(parents=True, exist_ok=False)
+    ui.library = folder / "Library"
+    ui.source = make(folder)[1]
+    results = book_folder(ui.source, ui.library)
+    results.mkdir(parents=True)
+    render([["Zira", "What happened at the library?"], ["David", SECTIONS[0][1]]],
+           results/"Whole book.mp3")
+    speak, listen = voice.speak, voice.listen
+    speak("What is the main idea of this book?", folder/"question.wav")
+    voice.listen = lambda: listen(folder/"question.wav")
+    voice.speak = lambda text: speak(text, folder/"reply.wav")
+    ui.play.invoke()
+    room = ui.room
+    try:
+        wait(lambda: not room.kind)
+        room.player._command("setaudio", "off")
+        room.play.invoke()
+        wait(lambda: room.player.position() > 500, 8)
+        room.mic.invoke()
+        paused = room.player.position()
+        wait(lambda: not room.kind)
+        assert room.host.history and room.host.history[0]["source"]
+        assert room.player.position() == paused and (folder/"reply.wav").stat().st_size > 2000
+        room.resume.invoke()
+        wait(lambda: room.player.position() > paused + 300, 8)
+        room.sound.set(False)
+        for question in ("How much rain did the barrel collect?",
+                         "How much was left after five days?",
+                         "Did the library buy another barrel?",
+                         "Who invented submarines?"):
+            room.question.insert(0, question)
+            room.send.invoke()
+            wait(lambda: not room.kind)
+        rows = room.host.history
+        assert len(rows) == 5 and not rows[-1]["source"]
+        assert all(row["source"] for row in rows[:-1])
+        assert "60" in rows[1]["answer"] and "20" in rows[2]["answer"]
+        assert "instead" in rows[3]["answer"]
+    finally:
+        room.close()
+        wait(lambda: not room.win.winfo_exists())
+        (folder/"check.txt").write_text("\n".join(ui.events), encoding="utf-8")
+        root.destroy()

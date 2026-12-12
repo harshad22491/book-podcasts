@@ -131,16 +131,20 @@ class Project:
         save(marker, digest(text))
 
 
+def book_folder(path, library):
+    with path.open("rb") as stream:
+        ident = hashlib.file_digest(stream, "sha256").hexdigest()[:12]
+    safe = re.sub(r'[^\w .-]', "_", path.stem)[:52].strip(" .") or "Book"
+    return library / (safe + " - " + ident)
+
+
 def build(path, library, mode="both", report=print, check=lambda: None, provider=Magnitude):
     report("Reading book")
     if mode not in ("book", "chapters", "both", "text"):
         raise BookError("Choose what to create.")
     sections = chapters(path)
     check()
-    with path.open("rb") as stream:
-        ident = hashlib.file_digest(stream, "sha256").hexdigest()[:12]
-    safe = re.sub(r'[^\w .-]', "_", path.stem)[:52].strip(" .") or "Book"
-    root = library / (safe + " - " + ident)
+    root = book_folder(path, library)
     report(f"Found {len(sections)} section(s)")
     with provider(report, check) as ai:
         job = Project(root, report, check, ai)

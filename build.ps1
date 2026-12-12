@@ -8,7 +8,7 @@ $base = "Book Podcasts $version"
 $folder = Join-Path 'dist' $base
 if (Test-Path -LiteralPath $folder) { throw "Preserve the existing build. Move $folder before rebuilding." }
 New-Item -ItemType Directory -Force build | Out-Null
-& $python -m PyInstaller --log-level WARN --windowed --onedir --noupx --name $base --specpath build --workpath build\work --distpath dist --add-data "$PSScriptRoot\speak.ps1;." --add-data "$PSScriptRoot\version.txt;." "$PSScriptRoot\app.py"
+& $python -m PyInstaller --log-level WARN --windowed --onedir --noupx --name $base --specpath build --workpath build\work --distpath dist --add-data "$PSScriptRoot\voice.ps1;." --add-data "$PSScriptRoot\speak.ps1;." --add-data "$PSScriptRoot\version.txt;." "$PSScriptRoot\app.py"
 if ($LASTEXITCODE) {throw 'Packaging failed'}
 Copy-Item -LiteralPath README.md,NOTICE.txt -Destination $folder
 $exe = Join-Path $folder "$base.exe"
