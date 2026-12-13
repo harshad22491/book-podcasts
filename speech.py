@@ -19,7 +19,7 @@ def render(turns, destination):
         shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         reader = Path(__file__).with_name("speak.ps1")
         common = dict(creationflags=subprocess.CREATE_NO_WINDOW, capture_output=True,
-                      check=True, timeout=max(300, len(turns)*25))
+                      check=True, timeout=max(300, sum(len(t[1].split()) for t in turns)))
         try:
             subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
                             "RemoteSigned", "-File", str(reader), str(lines), str(wav)], **common)

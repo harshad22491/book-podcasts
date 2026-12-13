@@ -1,7 +1,9 @@
 @echo off
 cd /d "%~dp0"
-if exist "dist\Book Podcasts 0.2.0\Book Podcasts 0.2.0.exe" (
-    start "" "dist\Book Podcasts 0.2.0\Book Podcasts 0.2.0.exe"
+set /p VERSION=<version.txt
+set "APP=dist\Book Podcasts %VERSION%\Book Podcasts %VERSION%.exe"
+if exist "%APP%" (
+    start "" "%APP%"
 ) else (
     start "" ".venv\Scripts\pythonw.exe" "app.py"
 )

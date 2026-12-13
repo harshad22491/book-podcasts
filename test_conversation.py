@@ -52,7 +52,7 @@ class Conversation(TestCase):
         self.assertEqual(row["quote"], SECTIONS[1][1])
 
     def test_cancel_during_answer_discards_the_late_reply(self):
-        with TemporaryDirectory() as folder, patch("conversation.Magnitude") as model:
+        with TemporaryDirectory() as folder, patch("conversation.Claude") as model:
             history = Path(folder) / "questions.jsonl"
             host = Host(self.index, history, self.fail)
             self.addCleanup(host.close)
@@ -73,11 +73,11 @@ class Conversation(TestCase):
         self.addCleanup(index.close)
         self.ai.ask.return_value = "NONE"
         ask(index, self.ai, "What did Mira water?")
-        _, prompt, limit = self.ai.ask.call_args.args
+        _, prompt, effort = self.ai.ask.call_args.args
         self.assertIn("Mira watered the garden.", prompt)
         self.assertLessEqual(prompt.count("\n["), 3)
         self.assertLess(len(prompt), 2300)
-        self.assertLessEqual(limit, 150)
+        self.assertEqual(effort, "low")
 
     def test_follow_up_uses_only_previous_question(self):
         previous = dict(question="What did the shade cloth do?", answer="Private answer")
@@ -89,7 +89,7 @@ class Conversation(TestCase):
         self.assertEqual(row["quote"], SECTIONS[1][1])
 
     def test_host_keeps_topic_across_follow_ups_then_switches(self):
-        with TemporaryDirectory() as folder, patch("conversation.Magnitude") as model:
+        with TemporaryDirectory() as folder, patch("conversation.Claude") as model:
             host = Host(self.index, Path(folder) / "questions.jsonl", self.fail)
             self.addCleanup(host.close)
             ai = model.return_value
@@ -124,7 +124,7 @@ class Conversation(TestCase):
                 self.assertIn(SECTIONS[0][0], row["source"])
 
     def test_history_is_private_to_each_book_even_on_save_error(self):
-        with TemporaryDirectory() as folder, patch("conversation.Magnitude") as model:
+        with TemporaryDirectory() as folder, patch("conversation.Claude") as model:
             model.return_value.ask.return_value = "[1] Mira used 8 litres each day."
             history = Path(folder) / "garden" / "questions.jsonl"
             log = []

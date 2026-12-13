@@ -2,6 +2,8 @@
 import re
 import sqlite3
 
+from facts import ONES, TENS, digits
+
 
 _STOP = set("""
 a about according after again all an and any are as at author be been before being
@@ -21,15 +23,14 @@ _OVERVIEW_MODIFIERS = set("""
 brief briefly short quick whole entire main major key central overall recurring
 explore explores explored discuss discusses discussed
 """.split())
-_NUMBERS = "zero one two three four five six seven eight nine ten eleven twelve".split()
 _ORDINALS = "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split()
 _ORDINAL = re.compile(r"\b(" + "|".join(_ORDINALS) + r")\s+(chapter|section)\b")
-_CHAPTER = re.compile(r"\b(chapter|section|ch\.?)\s*(?:#|number)?\s*(\d+|" +
-                      "|".join(_NUMBERS) + r")\b")
+_CHAPTER = re.compile(r"\b(chapter|section|ch\.?)\s*(?:#|number)?\s*(\d+|(?:" + "|".join(TENS) +
+                      r")(?:[- ](?:" + "|".join(ONES[1:10]) + r"))?|" + "|".join(ONES) + r")\b")
 
 
 def _number(value):
-    return _NUMBERS.index(value) if value in _NUMBERS else int(value[:10])
+    return int(digits(value)[:10])
 
 
 def _terms(question, chapter_sections):

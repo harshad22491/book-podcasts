@@ -3,7 +3,7 @@ import json
 import re
 from threading import Event
 
-from engine import Magnitude
+from engine import Claude
 from retrieval import depends_on_topic, overview_question
 
 MAX_QUESTION = 360
@@ -82,7 +82,7 @@ def ask(index, ai, question, previous=None, chapter=None):
                 "Relate it explicitly to an idea in the extracts. Begin with its extract "
                 "number in square brackets. Keep it under 40 words. Do not claim your opinion is in the book. "
                 "If there is no relevant idea, output NONE.")
-    answer = ai.ask(task, prompt, 150).strip()
+    answer = ai.ask(task, prompt, "low").strip()
     if answer.upper().startswith("NONE"):
         if not overview:
             return reply(q, UNKNOWN)
@@ -124,7 +124,7 @@ def ask(index, ai, question, previous=None, chapter=None):
 
 
 class Host:
-    """One Magnitude instance per listening session, opened only on first use."""
+    """One Claude connection per listening session, opened only on first use."""
     def __init__(self, index, file, report):
         self.index, self.file, self.report = index, file, report
         self.history = read_turns(file)
@@ -143,9 +143,9 @@ class Host:
     def answer(self, question, chapter=None):
         self.check()
         if self.ai is None:
-            self.ai = Magnitude(self.report, self.check)
-            self.ai.conversation = True
-            self.ai.__enter__()
+            ai = Claude(self.report, self.check)
+            ai.__enter__()
+            self.ai = ai
         prior = next((r for r in reversed(self.history) if r["source"]
                       and not depends_on_topic(r["question"])), None)
         row = ask(self.index, self.ai, question, prior, chapter)

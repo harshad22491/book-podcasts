@@ -100,3 +100,10 @@ class Retrieval(TestCase):
         book = self.index()
         self.assertEqual([(2, *SECTIONS[1])], book.search('("SHADE-cloth" OR *)?!'))
         self.assertEqual([], book.search('?! " ( ) : - *'))
+
+    def test_spelled_out_chapter_numbers_above_twelve(self):
+        index = Index([("Prologue", "Rain fell."), ("Chapter Thirty-Two: February 18, 1933", "The bank closed."),
+                       ("Chapter Thirty-Three", "The vault opened.")])
+        self.addCleanup(index.close)
+        for question in ("Summarize chapter 32", "Summarize chapter thirty-two", "Summarize chapter thirty two"):
+            self.assertEqual(["The bank closed."], [hit[2] for hit in index.search(question)])

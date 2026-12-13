@@ -8,6 +8,7 @@ import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
+from engine import MODEL_NAME
 from studio import BookError, Paused, build
 from listen import ListeningRoom
 
@@ -50,7 +51,7 @@ class Window:
                              padx=14, pady=7, bd=0, bg=GREEN if primary else "#e3ebe4",
                              activebackground="#bcdace", fg="white" if primary else INK)
 
-        label("BOOK PODCASTS     /     LOCAL STUDIO", 0, ("Segoe UI", 9, "bold"), GREEN)
+        label("BOOK PODCASTS     /     STUDIO", 0, ("Segoe UI", 9, "bold"), GREEN)
         label("Your book studio", 1, ("Georgia", 25), pad=(6, 2))
         label("Create episodes, or choose a book and ask David a question.", 2, color=DIM)
         label("01    BOOK", 3, ("Segoe UI", 9, "bold"), GREEN, (21, 5))
@@ -77,9 +78,10 @@ class Window:
         self.play.pack(side="left", padx=8)
         self.play.configure(state="normal")
         button(footer, "Export diagnostics", self.export).pack(side="right")
-        label("Magnitude  /  Qwen 3.5     •     English voices     •     v" + VERSION,
+        label(MODEL_NAME + "     •     English voices     •     v" + VERSION,
               11, ("Segoe UI", 9), DIM, (13, 0))
-        self.log("Books stay on this PC. Run the same file again to resume.")
+        self.log("Book text is sent to Claude through your plan. Files are saved on this PC.")
+        self.log("Run the same file again to resume.")
         self.root.after(100, self.update)
 
     def log(self, text):
@@ -102,7 +104,7 @@ class Window:
     def toggle(self):
         if self.busy:
             self.stop.set()
-            self.state.set("Pausing after this step…")
+            self.state.set("Pausing…")
             self.go.configure(state="disabled")
             return
         if not self.source:
@@ -151,7 +153,7 @@ class Window:
             elif isinstance(event, tuple):
                 self.result, mode = event
                 if mode != "text":
-                    self.audio = self.result / ("Chapter 001.mp3" if mode == "chapters" else "Whole book.mp3")
+                    self.audio = self.result / "Whole book.mp3"
                     self.play.configure(state="normal")
             else:
                 self.log(event)

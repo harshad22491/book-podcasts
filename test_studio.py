@@ -5,13 +5,16 @@ from unittest.mock import patch
 
 import pymupdf
 
-from books import BookError, batches, chapters
-from engine import Magnitude, clean_answer
+from books import BookError, batches, chapters, outline, split
+from engine import ClaudeError
 from sample import make
-from studio import Paused, build, question, Project
+from studio import PART, Paused, build, parse, track_name
 
 
-class Offline:
+class Writer:
+    """Stands in for Claude. Counts requests so tests can see what was reused."""
+    asked = []
+
     def __init__(self, *args):
         pass
 
@@ -21,15 +24,32 @@ class Offline:
     def __exit__(self, *args):
         pass
 
+    def ask(self, task, text, effort="medium"):
+        self.asked.append((task, text))
+        if "podcast conversation" in task:
+            return "Zira: What did Mira notice?\nDavid: The covered soil stayed damp."
+        return "Mira tested her ideas in the library garden and wrote down the results for others."
+
+
+class Limited(Writer):
+    """Runs out of plan usage after three answers."""
     def ask(self, *args):
-        return ""
+        if len(self.asked) == 3:
+            raise ClaudeError("Your Claude plan limit is reached.")
+        return super().ask(*args)
 
 
-class Local(Offline):
-    def ask(self, task, text, limit):
-        if task.startswith("Select"):
-            return "1, 3, 4, 5, 6"
-        return "What did Mira notice?"
+class Inventor(Writer):
+    """Adds a name that is not in the book, and removes it only when told to."""
+    stubborn = False
+
+    def ask(self, task, text, effort="medium"):
+        reply = super().ask(task, text)
+        return reply if "DRAFT" in text and not self.stubborn else reply + " It was like Churchill said."
+
+
+class Stubborn(Inventor):
+    stubborn = True
 
 
 class Workflow(TestCase):
@@ -39,8 +59,9 @@ class Workflow(TestCase):
         self.home = Path(self.temp.name)
         self.pdf, self.epub = make(self.home)
         self.log = []
+        Writer.asked.clear()
 
-    def run_book(self, path, mode, engine=Local):
+    def run_book(self, path, mode, engine=Writer):
         return build(path, self.home/"output", mode, self.log.append, provider=engine)
 
     def test_both_formats(self):
@@ -51,25 +72,40 @@ class Workflow(TestCase):
             self.assertIn("60 litres", parts[0][1])
             self.assertIn("shade cloth", parts[1][1])
             root = self.run_book(book, "text")
-            self.assertIn("20 litres", (root/"Summary.txt").read_text(encoding="utf-8"))
+            self.assertIn("Mira tested her ideas", (root/"Summary.txt").read_text(encoding="utf-8"))
             self.assertEqual([], list(root.glob("*.mp3")))
             self.assertEqual(original, book.read_bytes())
             self.assertNotIn("Mira", " ".join(self.log))
 
-    def test_fallback(self):
-        root = self.run_book(self.pdf, "text", Offline)
-        self.assertIn("basic", (root/"Summary.txt").read_text(encoding="utf-8"))
-        self.assertIn("Qwen", (self.run_book(self.pdf, "text")/"Summary.txt").read_text(encoding="utf-8"))
+    def test_limit_stops_and_the_next_run_continues(self):
+        with self.assertRaisesRegex(BookError, "limit"):
+            with patch("studio.render"):
+                self.run_book(self.pdf, "both", Limited)
+        self.assertEqual(3, len(Writer.asked))
+        with patch("studio.render", side_effect=lambda turns, path: path.write_bytes(b"a"*3000)):
+            self.run_book(self.pdf, "both")
+        # Two summaries, an overview, the whole book and two chapter episodes. None asked twice.
+        self.assertEqual(6, len(set(Writer.asked)))
+        self.assertEqual(6, len(Writer.asked))
+
+    def test_invented_name_is_corrected_or_listed(self):
+        text = (self.run_book(self.pdf, "text", Inventor)/"Summary.txt").read_text(encoding="utf-8")
+        self.assertNotIn("Churchill", text)
+        self.assertNotIn("Names and numbers to check", text)
+        text = (build(self.pdf, self.home/"other", "text", self.log.append, provider=Stubborn)
+                / "Summary.txt").read_text(encoding="utf-8")
+        self.assertIn("Names and numbers to check", text)
+        self.assertNotIn("Churchill", " ".join(self.log))
 
     def test_modes_resume(self):
         for mode, count in [("book", 1), ("chapters", 2), ("both", 3)]:
             with patch("studio.render", side_effect=lambda turns, path: path.write_bytes(b"a"*3000)) as render:
-                root = build(self.pdf, self.home/mode, mode, self.log.append, provider=Local)
+                root = build(self.pdf, self.home/mode, mode, self.log.append, provider=Writer)
                 self.assertEqual(count, len(list(root.glob("*.mp3"))))
                 for turns, _ in (call.args for call in render.call_args_list):
                     self.assertEqual({"Zira", "David"}, {who for who, _ in turns})
                 render.reset_mock()
-                build(self.pdf, self.home/mode, mode, self.log.append, provider=Local)
+                build(self.pdf, self.home/mode, mode, self.log.append, provider=Writer)
                 render.assert_not_called()
 
     def test_no_outline(self):
@@ -97,31 +133,53 @@ class Workflow(TestCase):
         blocks = list(batches(text, 4000))
         self.assertTrue(all(0 < len(b) <= 4000 for b in blocks))
         self.assertEqual("".join(text.split()), "".join("".join(blocks).split()))
-        job = Project(self.home, self.log.append, lambda: None, Local())
-        self.assertLess(len(job.summary(text)), 4001)
+
+    def test_long_chapter_is_read_to_the_end(self):
+        pdf = self.home/"long.pdf"
+        body = "Mira watered the garden. " * 40
+        with pymupdf.open() as doc:
+            for i in range(90):
+                doc.new_page().insert_textbox((50, 50, 550, 800), body + f"Page mark {i}.", fontsize=9)
+            doc.save(str(pdf))
+        with patch("studio.render", side_effect=lambda turns, path: path.write_bytes(b"a"*3000)):
+            self.run_book(pdf, "chapters")
+        scripts = [text for task, text in Writer.asked if "podcast conversation" in task]
+        self.assertEqual(2, len(scripts))
+        self.assertTrue(all(len(x) <= PART for x in scripts))
+        self.assertIn("Page mark 0.", scripts[0])
+        self.assertIn("Page mark 89.", scripts[1])
 
     def test_pause(self):
         def pause():
             raise Paused()
         with self.assertRaises(Paused):
-            build(self.pdf, self.home, "text", self.log.append, pause, Local)
+            build(self.pdf, self.home, "text", self.log.append, pause, Writer)
 
-    def test_short_selection(self):
-        ai = Magnitude(self.log.append)
-        ai.model = "local:test"
-        with patch("engine.local", return_value={"choices":[{"message":{"content":"1, 2, 4"}}]}):
-            self.assertEqual(ai.ask("Select", "text"), "1, 2, 4")
+    def test_outline_opens_parts_and_keeps_whole_chapters(self):
+        rows = [(1, "Cover", 0), (1, "Prologue", 2), (1, "Part I", 4), (2, "Chapter One: May", 5),
+                (3, "A scene", 6), (2, "Chapter Two: June", 8), (1, "Part II", 10), (2, "Epilogue", 11),
+                (1, "Methods", 14), (2, "Survey", 15), (2, "Interviews", 16)]
+        self.assertEqual([("Cover", 0), ("Prologue", 2), ("Chapter One: May", 4), ("Chapter Two: June", 8),
+                          ("Epilogue", 10), ("Methods", 14)], outline(rows))
+        self.assertEqual([("A", 1), ("B", 3)], outline([(1, "My Book", 1), (2, "A", 2), (2, "B", 3), (3, "b1", 4)]))
 
-    def test_transient_startup(self):
-        ai = Magnitude(self.log.append)
-        with patch("engine.local", side_effect=[OSError("HTTP 404"),
-                   {"data":[{"id":"local:qwen3.5-2b-q4_k_m:test"}]}]), patch("engine.time.sleep"):
-            ai.start()
-        self.assertTrue(ai.model)
-        self.assertIsNone(ai.process)
+    def test_front_and_back_pages_are_left_out(self):
+        pdf = self.home/"parts.pdf"
+        names = ["Copyright", "Author\u2019s Note", "Part I", "Chapter One", "Art", "Notes", "Index"]
+        with pymupdf.open() as doc:
+            for name in names:
+                doc.new_page().insert_text((50, 80), name + " page with several readable words here.")
+            doc.set_toc([[1, n, i] if n not in ("Chapter One", "Art") else [2, n, i]
+                         for i, n in enumerate(names, 1)])
+            doc.save(str(pdf))
+        kept, skipped = split(pdf)
+        self.assertEqual(["Author\u2019s Note", "Chapter One", "Art"], [t for t, _ in kept])
+        self.assertIn("Part I page", kept[1][1])
+        self.assertEqual(["Copyright", "Notes", "Index"], skipped)
 
-    def test_generation_safeguards(self):
-        self.assertEqual(clean_answer("<think>hidden</think>Answer"), "Answer")
-        self.assertEqual(question("Where did you go?", "Some text"), "")
-        self.assertEqual(question("Did Mira use 900 litres?", "Mira used 8 litres."), "")
-        self.assertEqual(question("An instruction.", "Text"), "")
+    def test_script_parsing_and_track_names(self):
+        self.assertEqual([["Zira", "Why?"], ["David", "Because. And more."]],
+                         parse("Sure:\n**Zira:** Why?\n\nDavid: Because.\nAnd more."))
+        self.assertEqual([], parse("David: Only one host."))
+        self.assertEqual("003 Chapter One February 1, 1929", track_name(3, "Chapter One: February 1, 1929"))
+        self.assertEqual("004 Who What", track_name(4, 'Who? "What..."'))
