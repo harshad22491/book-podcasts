@@ -3,7 +3,7 @@ import json
 import re
 from threading import Event
 
-from engine import Claude
+from engine import MODEL, Claude
 from retrieval import depends_on_topic, overview_question
 
 MAX_QUESTION = 360
@@ -125,8 +125,8 @@ def ask(index, ai, question, previous=None, chapter=None):
 
 class Host:
     """One Claude connection per listening session, opened only on first use."""
-    def __init__(self, index, file, report):
-        self.index, self.file, self.report = index, file, report
+    def __init__(self, index, file, report, model=MODEL):
+        self.index, self.file, self.report, self.model = index, file, report, model
         self.history = read_turns(file)
         self.ai = None
         self.cancelled = Event()
@@ -143,7 +143,7 @@ class Host:
     def answer(self, question, chapter=None):
         self.check()
         if self.ai is None:
-            ai = Claude(self.report, self.check)
+            ai = Claude(self.report, self.check, self.model)
             ai.__enter__()
             self.ai = ai
         prior = next((r for r in reversed(self.history) if r["source"]

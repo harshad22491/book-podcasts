@@ -4,7 +4,7 @@ import time
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from engine import MODEL, Claude, ClaudeError, plan_environment
+from engine import MODEL, MODELS, Claude, ClaudeError, Declined, plan_environment
 
 PLAN = json.dumps({"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "max"})
 
@@ -38,7 +38,7 @@ class Connection(TestCase):
         self.assertEqual("keep", env["CLAUDE_CONFIG_DIR"])
         self.assertFalse([k for k in env if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_"))])
 
-    def test_answer_uses_opus_without_tools(self):
+    def test_answer_uses_the_chosen_model_without_tools(self):
         self.ai.run.return_value = reply()
         self.assertEqual("A summary.", self.ai.ask("Summarize.", "Book"))
         args, text, _ = self.ai.run.call_args.args
@@ -46,6 +46,32 @@ class Connection(TestCase):
         self.assertEqual("", args[args.index("--tools")+1])
         self.assertIn("Book", text)
         self.assertNotIn("Book", " ".join(args))
+
+    def test_every_offered_model_is_requested_and_checked(self):
+        for model in MODELS:
+            ai = Claude(self.log.append, model=model)
+            ai.run = Mock(return_value=reply(modelUsage={model: {}}))
+            self.assertEqual("A summary.", ai.ask("Summarize.", "Book"))
+            args = ai.run.call_args.args[0]
+            self.assertEqual(model, args[args.index("--model")+1])
+            ai.run.return_value = reply(modelUsage={"claude-other": {}})
+            with self.assertRaisesRegex(ClaudeError, "different model"):
+                ai.ask("Summarize.", "Book")
+
+    def test_page_picture_travels_through_standard_input(self):
+        lines = [json.dumps({"type": "system"}), json.dumps({"type": "result"} | json.loads(reply("Words")[0]))]
+        self.ai.run.return_value = "\n".join(lines), ""
+        self.assertEqual("Words", self.ai.ask("Read.", "", "low", b"jpeg"))
+        args, message, _ = self.ai.run.call_args.args
+        self.assertEqual("stream-json", args[args.index("--input-format")+1])
+        self.assertEqual("", args[args.index("--tools")+1])
+        self.assertEqual("anBlZw==", json.loads(message)["message"]["content"][0]["source"]["data"])
+
+    def test_blocked_page_is_not_asked_again(self):
+        self.ai.run.return_value = reply("Output blocked by content filtering policy", is_error=True)
+        with self.assertRaises(Declined):
+            self.ai.ask("Read.", "", "low", b"jpeg")
+        self.ai.run.assert_called_once()
 
     def test_another_model_is_refused(self):
         self.ai.run.return_value = reply(modelUsage={"claude-haiku-5-5": {}})
@@ -81,4 +107,4 @@ class Process(TestCase):
         with self.assertRaises(Stop):
             ai.run(["-c", "import time; time.sleep(60)"], "", 60)
         self.assertLess(time.monotonic() - started, 20)
-        self.assertIsNone(ai.process)
+        self.assertEqual(set(), ai.running)
