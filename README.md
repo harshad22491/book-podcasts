@@ -43,3 +43,7 @@ Install requirements.txt and PyInstaller 6.22.3 into a Python 3.13 virtual envir
 The packaged --smoke-test checks startup and reads two synthetic files. The --sample-test option followed by a new empty folder runs the desktop processing path with an original sample EPUB and the installed speech and model tools. Use this only with a dedicated test folder. Before wider distribution, test on another Windows PC with the prerequisites and review the bundled dependency licenses.
 
 The optional --conversation-test flag takes a new, unused folder path. It runs a silent sample session with generated voice input, a typed follow-up and an unknown question. It requires the installed Windows speech and media components, local models and FFmpeg. No live microphone input is captured.
+
+## License
+
+Book Podcasts is licensed under the [GNU Affero General Public License v3.0](LICENSE). See [NOTICE.txt](NOTICE.txt) for the MIT license covering adapted upstream code. The document reader uses [PyMuPDF](https://pymupdf.io/licensing), available under AGPLv3.
