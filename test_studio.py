@@ -1,14 +1,22 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import threading
+import time
 from unittest import TestCase
 from unittest.mock import patch
+import zipfile
 
+from docx import Document
 import pymupdf
 
-from books import BookError, batches, chapters, outline, split
-from engine import ClaudeError
-from sample import make
-from studio import PART, Paused, build, parse, track_name
+from books import BookError, batches, chapters, outline, protected, scanned, split
+from engine import ClaudeError, Declined
+from sample import SECTIONS, make
+from studio import PART, Paused, build, parse, ranges, saved_pages, started_with, track_name
+
+
+def words(root):
+    return "\n".join(p.text for p in Document(root/"Summary.docx").paragraphs)
 
 
 class Writer:
@@ -36,6 +44,34 @@ class Limited(Writer):
     def ask(self, *args):
         if len(self.asked) == 3:
             raise ClaudeError("Your Claude plan limit is reached.")
+        return super().ask(*args)
+
+
+class Reader(Writer):
+    """Types out two page pictures and will not read the third."""
+    def ask(self, task, text, effort="medium", image=None):
+        if not image:
+            return super().ask(task, text)
+        self.asked.append(("read", image))
+        order = [x for t, x in self.asked if t == "read"]
+        n = order.index(image)
+        if n == 2:
+            raise Declined("Claude declined.")
+        return "Chapter %d\n\n%s" % (n + 1, SECTIONS[n][1])
+
+
+class Busy(Writer):
+    """Counts how many requests overlap."""
+    now = most = 0
+    gate = threading.Lock()
+
+    def ask(self, *args):
+        with self.gate:
+            Busy.now += 1
+            Busy.most = max(Busy.most, Busy.now)
+        time.sleep(0.03)
+        with self.gate:
+            Busy.now -= 1
         return super().ask(*args)
 
 
@@ -72,15 +108,15 @@ class Workflow(TestCase):
             self.assertIn("60 litres", parts[0][1])
             self.assertIn("shade cloth", parts[1][1])
             root = self.run_book(book, "text")
-            self.assertIn("Mira tested her ideas", (root/"Summary.txt").read_text(encoding="utf-8"))
-            self.assertEqual([], list(root.glob("*.mp3")))
+            self.assertIn("Mira tested her ideas", words(root))
+            self.assertEqual([], list(root.glob("*.mp3")) + list(root.glob("*.txt")))
             self.assertEqual(original, book.read_bytes())
             self.assertNotIn("Mira", " ".join(self.log))
 
     def test_limit_stops_and_the_next_run_continues(self):
         with self.assertRaisesRegex(BookError, "limit"):
             with patch("studio.render"):
-                self.run_book(self.pdf, "both", Limited)
+                build(self.pdf, self.home/"output", "both", self.log.append, provider=Limited, speed=1)
         self.assertEqual(3, len(Writer.asked))
         with patch("studio.render", side_effect=lambda turns, path: path.write_bytes(b"a"*3000)):
             self.run_book(self.pdf, "both")
@@ -89,11 +125,10 @@ class Workflow(TestCase):
         self.assertEqual(6, len(Writer.asked))
 
     def test_invented_name_is_corrected_or_listed(self):
-        text = (self.run_book(self.pdf, "text", Inventor)/"Summary.txt").read_text(encoding="utf-8")
+        text = words(self.run_book(self.pdf, "text", Inventor))
         self.assertNotIn("Churchill", text)
         self.assertNotIn("Names and numbers to check", text)
-        text = (build(self.pdf, self.home/"other", "text", self.log.append, provider=Stubborn)
-                / "Summary.txt").read_text(encoding="utf-8")
+        text = words(build(self.pdf, self.home/"other", "text", self.log.append, provider=Stubborn))
         self.assertIn("Names and numbers to check", text)
         self.assertNotIn("Churchill", " ".join(self.log))
 
@@ -125,8 +160,117 @@ class Workflow(TestCase):
         with pymupdf.open() as doc:
             doc.new_page()
             doc.save(str(self.home/"scan.pdf"))
-        with self.assertRaisesRegex(BookError, "text recognition"):
+        with self.assertRaisesRegex(BookError, "No readable text"):
             chapters(self.home/"scan.pdf")
+
+    def many(self, count=8):
+        pdf = self.home/"many.pdf"
+        with pymupdf.open() as doc:
+            for i in range(count):
+                doc.new_page().insert_text((50, 80), f"Mira wrote page {i} about the garden and the rain barrel.")
+            doc.set_toc([[1, f"Chapter {i+1}", i+1] for i in range(count)])
+            doc.save(str(pdf))
+        return pdf
+
+    def test_speed_changes_the_overlap_and_not_the_result(self):
+        made = {}
+        for speed, most in ((1, 1), (2, 2), (3, 3), (9, 3)):
+            Busy.most = 0
+            with patch("studio.render", side_effect=lambda turns, path: path.write_bytes(b"a"*3000)):
+                root = build(self.many(), self.home/str(speed), "both", self.log.append, provider=Busy, speed=speed)
+            self.assertEqual(most, Busy.most)
+            made[speed] = sorted(p.name for p in root.iterdir() if p.is_file()), words(root)
+        self.assertEqual(made[1], made[3])
+        self.assertEqual(18, len(made[1][0]) - 1)
+
+    def test_failure_or_pause_stops_the_other_pieces(self):
+        class Failing(Writer):
+            def ask(self, task, text, effort="medium"):
+                if "Chapter 1\n" in text:
+                    raise ClaudeError("Your Claude plan limit is reached.")
+                time.sleep(0.05)
+                return super().ask(task, text)
+        with self.assertRaisesRegex(BookError, "limit"):
+            build(self.many(30), self.home/"stop", "text", self.log.append, provider=Failing)
+        self.assertLess(len(Writer.asked), 10)
+        stop = threading.Event()
+
+        class Pausing(Writer):
+            def ask(self, *args):
+                stop.set()
+                return super().ask(*args)
+
+        def check():
+            if stop.is_set():
+                raise Paused()
+        with self.assertRaises(Paused):
+            build(self.many(30), self.home/"pause", "text", self.log.append, check, Pausing)
+
+    def test_model_is_noted_and_each_model_keeps_its_own_work(self):
+        self.assertIsNone(started_with(self.pdf, self.home/"output"))
+        for model, name, asked in (("claude-opus-5-5", "Opus", 3), ("claude-haiku-5-5", "Haiku", 6), ("claude-opus-5-5", "Opus", 6)):
+            root = build(self.pdf, self.home/"output", "text", self.log.append, provider=Writer, model=model)
+            self.assertEqual((model, asked), (started_with(self.pdf, self.home/"output"), len(Writer.asked)))
+            self.assertIn(f"Written by Claude {name} 5.5", words(root))
+        (root/"Progress"/"Model").unlink()  # A book made by version 0.3.0.
+        self.assertEqual("claude-opus-5-5", started_with(self.pdf, self.home/"output"))
+
+    def scan(self):
+        pdf = self.home/"scan.pdf"
+        with pymupdf.open() as doc:
+            for i in range(3):
+                with pymupdf.open() as page:
+                    page.new_page().insert_text((50, 80), f"Picture {i}", fontsize=30)
+                    image = page[0].get_pixmap().tobytes("png")
+                sheet = doc.new_page()
+                sheet.insert_image(sheet.rect, stream=image)
+            doc.save(str(pdf))
+        return pdf
+
+    def test_scanned_pages_are_read_once_and_shared_with_ask_david(self):
+        pdf = self.scan()
+        self.assertEqual([0, 1, 2], scanned(pdf))
+        self.assertEqual([], scanned(self.pdf))
+        counts = []
+        root = build(pdf, self.home/"output", "text", self.log.append, provider=Reader, speed=1,
+                     approve=lambda n: counts.append(n) or True)
+        self.assertEqual([3], counts)
+        pages = saved_pages(root)
+        self.assertIsNone(pages[2])
+        self.assertEqual(["Chapter 1", "Chapter 2"], [t for t, _ in chapters(pdf, pages)])
+        self.assertIn("pictures, so check them with extra care: 1-2.", words(root))
+        self.assertIn("would not read these pages: 3.", words(root))
+        Writer.asked.clear()
+        build(pdf, self.home/"output", "text", self.log.append, provider=Reader, model="claude-haiku-5-5",
+              approve=self.fail)
+        self.assertNotIn("read", [task for task, _ in Writer.asked])
+
+    def test_scanned_pages_are_never_sent_without_a_yes(self):
+        with self.assertRaisesRegex(BookError, "No readable text"):
+            build(self.scan(), self.home/"output", "text", self.log.append, provider=Reader, approve=lambda n: False)
+        self.assertEqual([], Writer.asked)
+
+    def test_page_ranges(self):
+        self.assertEqual("3-5, 9", ranges([8, 2, 3, 4]))
+
+    def test_copy_protection_is_explained(self):
+        for name, part, text, expected in (
+                ("rights", "META-INF/rights.xml", "", True),
+                ("drm", "META-INF/encryption.xml", '<EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/>', True),
+                ("fonts", "META-INF/encryption.xml", '<EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>', False)):
+            book = self.home/(name + ".epub")
+            book.write_bytes(self.epub.read_bytes())
+            with zipfile.ZipFile(book, "a") as z:
+                z.writestr(part, text)
+            with self.subTest(name):
+                self.assertEqual(expected, protected(book))
+                if expected:
+                    with self.assertRaisesRegex(BookError, "DRM-free"):
+                        split(book)
+                else:
+                    self.assertEqual(2, len(chapters(book)))
+        self.assertTrue(protected(self.home/"ticket.acsm"))
+        self.assertFalse(protected(self.pdf))
 
     def test_batch_limits(self):
         text = ("A room of books. " * 2300) + "\n\n" + ("z"*6700)

@@ -10,7 +10,8 @@ from books import BookError, chapters
 from conversation import Host, MAX_QUESTION
 from playback import Player
 from retrieval import Index
-from studio import book_folder
+from engine import MODEL
+from studio import book_folder, saved_pages
 import voice
 
 PAPER, INK, GREEN, SOFT = "#f7f6ef", "#152e28", "#155547", "#e3ebe4"
@@ -22,7 +23,8 @@ def clock(ms):
 
 
 class ListeningRoom:
-    def __init__(self, parent, source, library, log, selected=None):
+    def __init__(self, parent, source, library, log, selected=None, model=MODEL):
+        self.model = model
         self.log = log
         self.win = win = tk.Toplevel(parent)
         win.title("Listen and ask David")
@@ -95,8 +97,8 @@ class ListeningRoom:
 
     def prepare(self, source, library):
         folder = book_folder(source, library)
-        index = Index(chapters(source))
-        host = Host(index, folder/"Conversation.jsonl", self.messages.put)
+        index = Index(chapters(source, saved_pages(folder)))
+        host = Host(index, folder/"Conversation.jsonl", self.messages.put, self.model)
         return host, sorted(folder.glob("*.mp3"), key=lambda x: (x.name != "Whole book.mp3", x.name))
 
     def start(self, kind, message, func, *args):

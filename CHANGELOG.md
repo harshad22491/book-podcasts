@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.4.0 (2026-12-13)
+
+### Added
+- Separate model choices for episodes and Ask David: Opus 5.5, Sonnet 5.5 or Haiku 5.5. The app asks before a different model rewrites a book.
+- Up to three pieces of a book are written at the same time. You choose 1, 2 or 3.
+- Find a book opens eBooks.com, Smashwords or Project Gutenberg and offers to use what you download.
+- Scanned pages can be read by Claude, after the app asks you.
+- Copy-protected files are recognized and explained.
+
+### Changed
+- The summary is now a Word document, Summary.docx, with a contents list. Transcripts stay as text files.
+
 ## v0.3.0 (2026-12-13)
 
 ### Changed
