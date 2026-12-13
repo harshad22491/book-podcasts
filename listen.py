@@ -46,7 +46,7 @@ class ListeningRoom:
         self.label(source.stem[:54], ("Georgia", 18))
         row = self.row()
         self.play = self.button(row, "Play", self.toggle, True)
-        self.tracks = ttk.Combobox(row, state="disabled", width=22)
+        self.tracks = ttk.Combobox(row, state="disabled", width=34)
         self.tracks.pack(side="left", padx=7)
         self.tracks.bind("<<ComboboxSelected>>", self.track)
         self.seek = ttk.Scale(row, from_=0, to=1)
@@ -172,7 +172,7 @@ class ListeningRoom:
             return
         if not self.pause():
             return
-        match = re.fullmatch(r"Chapter (\d+)", self.tracks.get())
+        match = re.match(r"(\d{3}) ", self.tracks.get())
         chapter = int(match[1]) if match else None
         self.start("answer", "Checking the book…", self.host.answer, text, chapter)
 
